@@ -1,0 +1,8 @@
+# Alibaba 采集控制台 - Python 依赖
+# 安装： pip install -r requirements.txt
+# 首次使用还需安装 Chrome 浏览器驱动支持： playwright install chromium
+
+playwright==1.66.0
+PyYAML==6.0.4
+loguru==0.8.0
+openpyxl==3.1.5

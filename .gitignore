@@ -1,0 +1,45 @@
+# ============================================================
+# Alibaba 采集控制台 - Git 忽略清单
+# ============================================================
+
+# 1. 浏览器登录态（1.1GB / 6000+ 文件，含已保存的账号密码，绝不能提交）
+.chrome-profile/
+.diag-profile/
+
+# 2. 采集结果（数据库 + Excel + 任务记录，含商家邮箱/手机号等商业数据）
+data/
+*.db
+*.db.bak_*
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 3. 运行日志与调试截图
+logs/
+*.log
+
+# 4. 本机配置（含写死的绝对路径；请提交 config.example.yaml）
+config.yaml
+
+# 5. Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 6. 临时诊断脚本 / 语法检查产物
+diag_*.py
+_check.js
+_t.bat
+
+# 7. 内部开发笔记（含调试过程，不属于交付代码）
+.workbuddy/
+
+# 8. 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

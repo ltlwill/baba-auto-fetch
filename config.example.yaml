@@ -1,0 +1,140 @@
+# ============================================================
+# 配置模板 —— 复制本文件为 config.yaml 后按本机情况修改
+#
+#   copy config.example.yaml config.yaml
+#
+# 路径建议用相对路径（相对项目根目录），例如 data / logs / .chrome-profile。
+# 不要把 .chrome-profile 提交到 git：里面有你的登录态和已保存的密码。
+# ============================================================
+# 阿里国际站自动化采集配置
+# 改这里的参数就能调整采集行为，不用动代码
+
+browser:
+  # 本机 Chrome 路径
+  chrome_path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+  # 专用 profile 目录（Chrome 136+ 要求非默认目录才能开调试端口）
+  user_data_dir: ".chrome-profile"
+  # CDP 调试端口
+  debug_port: 9222
+  # 运行结束后是否退出 Chrome
+  # false（默认）= 保留窗口。反复重启浏览器会丢会话、也更容易被风控盯上
+  # true         = 发正常退出指令优雅关闭（不会弹「浏览器未正确关闭」）
+  # 命令行 --quit-browser / --keep-browser 可临时覆盖
+  quit_on_exit: false
+
+search:
+  # 默认搜索关键词，命令行 -k 可覆盖
+  keyword: "螺丝刀"
+  # 列表最多采集多少条产品（去重后），命令行 --max-items 可覆盖
+  max_items: 500
+  # 最多翻多少页（安全上限，采够 max_items 就会提前停）
+  max_pages: 20
+  # 是否采集详情页（500 条规模下建议关闭，慢且增加风控面）
+  fetch_detail: false
+  # 详情页最多采几条（0 = 不限制）
+  detail_limit: 0
+  # 是否采集供应商联系方式（邮件 + 公司电话）
+  fetch_contact: true
+  # 联系方式最多采多少个商家（0 = 不限制）
+  # 建议先设 20 试跑，确认稳定再放开
+  contact_limit: 0
+
+behavior:
+  # 操作间随机延迟范围（秒）—— 阿里风控严，宁可慢不要被封
+  delay_min: 3.0
+  delay_max: 6.0
+  # 详情页之间的延迟范围（秒）
+  detail_delay_min: 5.0
+  detail_delay_max: 12.0
+  # 每次滚动后的停顿（秒）
+  scroll_pause_min: 1.0
+  scroll_pause_max: 2.5
+  # 最多滚动几次
+  scroll_times: 6
+  # 翻页后的额外等待（秒）—— 翻页比搜索更容易触发风控
+  page_delay_min: 12.0
+  page_delay_max: 20.0
+  # 关键词之间的冷却时间（秒）
+  keyword_cooldown: 90
+  # 每个商家联系方式之间的间隔（秒）—— IM 交互最敏感，放慢
+  contact_delay_min: 15.0
+  contact_delay_max: 30.0
+  # 未登录时点击「登录」入口后，最多等人工登录多少秒
+  login_wait_seconds: 300
+
+  # ---- 无人值守下的登录重试（人离开锁屏时最容易被滑块卡死的就是这一步）----
+  # 登录阶段遇到滑块验证：最多在登录页等几轮（每轮 captcha_wait_min~max 秒）
+  # 没人会来拖滑块，等再久也没意义，默认 1 轮不通过就交给下面的「重启浏览器重试」
+  login_captcha_retry: 1
+  # 无人值守时登录失败后：优雅关闭浏览器 → 等几分钟 → 重开回主页再登录，最多几次
+  # 设为 0 = 不重启，登录失败直接结束
+  login_browser_retries: 3
+  # 每次重启浏览器前等待的秒数范围（默认 3~5 分钟）
+  login_retry_wait_min: 180
+  login_retry_wait_max: 300
+  # 每采 N 个商家后长休息一次（模拟人中途去干别的事）
+  rest_every: 10
+  rest_min: 60
+  rest_max: 120
+  # 无人值守时遇到验证码：等待多少秒再复查（期间人工补验证也能自动接上）
+  captcha_wait_min: 60
+  captcha_wait_max: 120
+  # 无人值守时验证码最多复查几轮
+  captcha_max_retry: 3
+  # 连续失败多少个商家就熔断停止（保护账号）
+  # 2026-12-05 调整：5 → 10。长跑（几百个商家）时 5 太紧，页面偶发加载失败很容易凑够，
+  # 一旦熔断就等于提前收工；浏览器意外关闭已单独走「自愈重启」，不再计入这里。
+  max_consecutive_failures: 10
+  # 累计触发多少次验证码就熔断停止（保护账号）
+  # 2026-12-05 调整：3 → 5。验证码本身会自动等待复查 + 冷却，3 次就停偏保守。
+  max_captcha_hits: 5
+
+  # ---- 联系方式阶段：浏览器意外关闭时的自愈 ----
+  # 背景：2026-12-05 20:56 实测，Chrome 意外退出后，之后每个商家都报
+  #       "Target page, context or browser has been closed"，连续 5 次失败被熔断腰斩，
+  #       白白丢了 140 多家没采。这类故障不是账号风险，应该重启浏览器继续采。
+  # 最多自愈重启几次（0 = 关闭自愈，按普通失败处理）
+  contact_browser_revives: 5
+  # 每次自愈重启前等待的秒数范围（浏览器已经没了，不需要像登录风控那样等几分钟）
+  contact_revive_wait_min: 20
+  contact_revive_wait_max: 40
+
+  # ---- 列表阶段：浏览器意外关闭时的自愈（2026-12-12 新增）----
+  # 背景：原来列表翻页时浏览器挂掉 → goto_next_page 返回 False → 直接「停止翻页」收工。
+  #       已采数据不会丢（逐页落库），但整趟任务白跑一半。
+  # 现在：重启浏览器 → 重新登录 → 重新搜索 → 快进回当前页（只点击分页、不提取数据，
+  #       所以不会产生重复记录）→ 继续采。
+  # 最多自愈重启几次（0 = 关闭自愈，浏览器挂了就停止翻页）
+  list_browser_revives: 3
+
+  # ---- 主动探活（2026-12-12 新增）----
+  # 背景：原来是「等报错才知道浏览器没了」。浏览器被关掉时脚本可能正在 human_delay 睡觉，
+  #       要白等十几秒到几十秒才报错。
+  # true  = 每翻一页 / 每个商家开始前先探一次活（一次本机 HTTP 请求，成本可忽略），
+  #         浏览器已经没了就立刻自愈，不等它报错
+  # false = 关闭探活，回到「等报错再自愈」
+  browser_probe: true
+  # 默认是否无人值守
+  # true（默认）= 全程不等待任何键盘输入：遇到验证码自动等 60–120 秒复查（最多 3 轮，
+  #               期间你手动拖完滑块也会自动接上），仍不通过就跳过当前这条/停止当前阶段，
+  #               已采数据照常落库。适合人离开锁屏后长时间跑。
+  # false        = 有人值守：遇到验证码暂停，等你回终端按回车。
+  # 命令行 --unattended / --attended 可临时覆盖
+  unattended: true
+  # 运行期是否阻止系统自动睡眠
+  # 背景：人离开锁屏后，Windows 仍按「无输入」计时，插电 15 分钟会进 S3 待机，
+  #       Chrome 被冻结、CDP 断连，脚本直接退出。
+  # true  = 只在脚本运行期间调用 SetThreadExecutionState 挡住「系统睡眠」；
+  #         锁屏照常、显示器照常 5 分钟熄灭；进程结束（含被强杀）自动失效，不改全局电源设置
+  # false = 不干预，完全按你的电源计划
+  prevent_sleep: true
+
+output:
+  # Excel 输出目录
+  dir: "data"
+  # SQLite 数据库文件
+  db: "data/alibaba.db"
+
+logging:
+  dir: "logs"
+  level: "INFO"

@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alibaba采集控制台</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#ffffff; --muted:#f2f3f5; --border:#e3e5e8;
+  --fg:#1f2328; --sub:#6b7280; --accent:#2f6feb; --accent-soft:#eaf1ff;
+  --ok:#1a7f4b; --ok-soft:#e7f5ee; --warn:#a16207; --warn-soft:#fdf3e0;
+  --danger:#b42318; --danger-soft:#fdecea; --info:#1d4ed8; --info-soft:#e8effd;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;background:var(--card);border-bottom:1px solid var(--border)}
+header h1{font-size:16px;font-weight:600;margin:0}
+.chip{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;background:var(--muted);color:var(--sub);white-space:nowrap}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}
+.chip.warn{background:var(--warn-soft);color:var(--warn)}
+.chip.danger{background:var(--danger-soft);color:var(--danger)}
+.chip.info{background:var(--info-soft);color:var(--info)}
+.spacer{flex:1}
+main{padding:16px 20px 40px;display:flex;flex-direction:column;gap:16px}
+.grid{display:grid;grid-template-columns:260px minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media (max-width:1100px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;min-width:0}
+.card h2{font-size:14px;font-weight:600;margin:0 0 12px}
+label{display:block;font-size:12px;color:var(--sub);margin:10px 0 4px}
+textarea,input[type=text],input[type=number],select{width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:6px;font:inherit;background:#fff;color:var(--fg)}
+textarea{resize:vertical}
+.check{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--fg);margin-top:8px}
+.check input{width:auto}
+button{padding:6px 12px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--fg);font:inherit;cursor:pointer}
+button:hover{background:var(--muted)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{filter:brightness(1.06)}
+button.small{padding:3px 9px;font-size:12px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--border)}
+.row:first-of-type{border-top:none}
+.row .name{flex:1;min-width:0;overflow:hidden}
+.row .name .kw{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .name .created{display:block;font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .meta{font-size:12px;color:var(--sub);white-space:nowrap}
+.row.selected{background:var(--accent-soft);margin:0 -8px;padding-left:8px;padding-right:8px;border-radius:6px}
+.empty{color:var(--sub);font-size:13px;padding:12px 0}
+#logBox{font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.55;background:#0f1115;color:#d7dbe0;border-radius:8px;padding:10px 12px;height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+#logBox .err{color:#ff8a80}
+#logBox .wrn{color:#ffd479}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.toolbar input[type=text]{width:200px}
+.toolbar select{width:auto;min-width:120px}
+/* 关键词组合框：可输入过滤 + 自绘下拉（原生 select 不支持输入过滤） */
+.combo{position:relative;width:230px}
+.combo input[type=text]{width:100%;padding-right:50px}
+.combo-arrow{position:absolute;right:2px;top:50%;transform:translateY(-50%);border:none;background:transparent;padding:2px 6px;color:var(--sub);font-size:12px;line-height:1}
+.combo-arrow:hover{background:var(--muted)}
+.combo-clear{position:absolute;right:26px;top:50%;transform:translateY(-50%);border:none;background:transparent;padding:2px 5px;color:var(--sub);font-size:12px;line-height:1;cursor:pointer}
+.combo-clear:hover{color:var(--danger)}
+.combo-clear[hidden]{display:none}
+.combo-list{position:absolute;z-index:30;top:calc(100% + 4px);left:0;right:0;max-height:280px;overflow:auto;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 20px rgba(15,17,21,.12);padding:4px}
+.combo-item{padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;display:flex;align-items:baseline;gap:8px}
+.combo-item:hover{background:var(--muted)}
+.combo-item.active{background:var(--accent-soft);color:var(--accent)}
+.combo-item .kw{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.combo-item .cnt{font-size:12px;color:var(--sub);white-space:nowrap}
+.combo-item mark{background:transparent;color:var(--accent);font-weight:600}
+.combo-empty{padding:8px;font-size:12px;color:var(--sub);text-align:center}
+table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--border);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+th{font-size:12px;color:var(--sub);font-weight:500;cursor:default;user-select:none;background:var(--muted)}
+th.sortable{cursor:pointer}
+th.sortable:hover{color:var(--fg)}
+th.active{color:var(--accent);font-weight:600}
+tbody tr:hover{background:#fafbfc}
+td a{color:var(--accent);text-decoration:none}
+td a:hover{text-decoration:underline}
+/* 序号列：固定窄宽度，跨分页连续编号 */
+th.col-seq,td.col-seq{width:58px;text-align:center;color:var(--sub);font-variant-numeric:tabular-nums}
+/* 公司电话列：号码 + 一键复制按钮 */
+th.col-phone,td.col-phone{width:168px}
+.copy-btn{margin-left:8px;padding:1px 7px;font-size:11px;line-height:1.5;border-radius:4px;vertical-align:middle;color:var(--sub)}
+.copy-btn:hover{color:var(--fg)}
+.copy-btn.copied{border-color:var(--ok);color:var(--ok);background:var(--ok-soft)}
+.pager{display:flex;align-items:center;gap:10px;justify-content:flex-end;margin-top:12px;font-size:13px;color:var(--sub)}
+.tabs{display:flex;gap:6px}
+.tab{padding:4px 12px;border-radius:6px;border:1px solid var(--border);background:#fff;font-size:13px;cursor:pointer}
+.tab.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+#toast{position:fixed;right:20px;bottom:20px;background:#1f2328;color:#fff;padding:10px 14px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:420px}
+#toast.show{opacity:.95}
+.hint{font-size:12px;color:var(--sub);margin-top:6px}
+/* 确认弹窗 */
+.mask{position:fixed;inset:0;z-index:50;background:rgba(15,17,21,.45);display:flex;align-items:center;justify-content:center;padding:20px}
+.mask[hidden]{display:none}
+.dialog{background:var(--card);border-radius:12px;padding:18px 20px;width:100%;max-width:420px;box-shadow:0 12px 40px rgba(15,17,21,.25)}
+.dialog h3{margin:0 0 10px;font-size:15px;font-weight:600}
+.dialog-body{font-size:13px;color:var(--fg);line-height:1.7}
+.dialog-body .kv{color:var(--sub)}
+.dialog-body b{font-weight:600}
+.dialog-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+button.danger:hover{filter:brightness(1.08)}
+button.danger-ghost{color:var(--danger);border-color:#f0c4bf}
+button.danger-ghost:hover{background:var(--danger-soft);border-color:var(--danger)}
+/* 表单内联提示：比右下角 toast 更容易看见（2026-12-12 用户反馈） */
+.field-msg{margin-top:8px;padding:7px 10px;border-radius:6px;font-size:13px;line-height:1.5}
+.field-msg[hidden]{display:none}
+.field-msg.error{background:var(--danger-soft);border:1px solid #f0c4bf;color:var(--danger)}
+.field-msg.ok{background:var(--accent-soft);border:1px solid #cfe0ff;color:var(--accent)}
+textarea.invalid,input.invalid{border-color:var(--danger);background:#fff8f7}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+.shake{animation:shake .36s}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Alibaba采集控制台</h1>
+  <span class="chip" id="chipLogin">登录态 未检查</span>
+  <span class="chip" id="chipBrowser">浏览器 —</span>
+  <span class="chip" id="chipProducts">产品 0</span>
+  <span class="chip" id="chipSuppliers">商家 0</span>
+  <span class="chip" id="chipContacted">已采联系方式 0</span>
+  <span class="spacer"></span>
+  <button class="small" id="btnCheckLogin">检查登录态</button>
+  <button class="small danger-ghost" id="btnShutdown" title="停止采集控制台服务（不会删数据）">停止服务</button>
+</header>
+
+<main>
+  <div class="grid">
+    <div class="card">
+      <h2>新建任务</h2>
+      <label for="kw">关键词（每行一个）</label>
+      <textarea id="kw" rows="5" placeholder="毛绒玩具&#10;LED灯"></textarea>
+      <div id="kwMsg" class="field-msg" hidden></div>
+      <label for="maxItems">商品数量上限</label>
+      <input type="number" id="maxItems" value="1000" min="1" max="20000">
+      <label class="check"><input type="checkbox" id="chkContact" checked>采集联系方式（邮件 + 公司电话）</label>
+      <label class="check"><input type="checkbox" id="chkUnattended" checked>无人值守（遇验证码不等待输入）</label>
+      <button class="primary" id="btnAdd" style="width:100%;margin-top:14px">加入队列</button>
+      <div class="hint">任务串行执行：同一时刻只跑一个，共用同一个 Chrome 与数据库。重复提交同一关键词会续采，已采到的商家自动跳过。</div>
+    </div>
+
+    <div class="card">
+      <h2>任务队列</h2>
+      <div id="taskList"><div class="empty">暂无任务</div></div>
+      <div class="hint">点击任务可查看它的日志。停止只会结束采集进程，不会关掉专用 Chrome。</div>
+    </div>
+
+    <div class="card">
+      <h2>实时日志 <span class="chip" id="logTaskName">未选择任务</span></h2>
+      <div class="toolbar">
+        <select id="logFilter">
+          <option value="">全部</option>
+          <option value="ERROR">只看 ERROR</option>
+          <option value="WARNING">只看 WARNING</option>
+        </select>
+        <label class="check" style="margin:0"><input type="checkbox" id="logPause">暂停滚动</label>
+        <span class="spacer"></span>
+        <button class="small" id="btnClearLog">清空显示</button>
+      </div>
+      <div id="logBox">选择左侧任务查看日志</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <h2 style="margin:0">采集结果</h2>
+      <div class="tabs">
+        <span class="tab active" data-tab="suppliers">商家汇总</span>
+        <span class="tab" data-tab="products">产品明细</span>
+      </div>
+      <span class="spacer"></span>
+      <div class="combo" id="kwCombo">
+        <input type="text" id="fKeyword" placeholder="全部关键词（可输入过滤）" autocomplete="off">
+        <button class="combo-clear" id="fKeywordClear" type="button" title="清空关键词，显示全部" hidden>✕</button>
+        <button class="small combo-arrow" id="fKeywordArrow" type="button" title="展开关键词列表">▾</button>
+        <div class="combo-list" id="fKeywordList" hidden></div>
+      </div>
+      <select id="fStatus">
+        <option value="">全部状态</option>
+        <option value="成功">成功</option>
+        <option value="无联系方式">无联系方式</option>
+        <option value="未采集">未采集</option>
+      </select>
+      <input type="text" id="fQuery" placeholder="搜索商家 / 邮件 / 电话 / 标题">
+      <button class="small" id="btnSearch">查询</button>
+      <button class="small" id="btnExport">导出 Excel</button>
+    </div>
+    <div class="hint" id="timeNote" style="display:none;margin:0 0 10px"></div>
+    <div id="tableWrap"><div class="empty">加载中…</div></div>
+    <div class="pager">
+      <span id="pagerInfo">—</span>
+      <button class="small" id="btnPrev">上一页</button>
+      <button class="small" id="btnNext">下一页</button>
+    </div>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<!-- 二次确认弹窗：重试 / 移除等会改变任务状态的操作必须先确认 -->
+<div id="confirmMask" class="mask" hidden>
+  <div class="dialog" role="dialog" aria-modal="true">
+    <h3 id="confirmTitle">请确认</h3>
+    <div id="confirmBody" class="dialog-body"></div>
+    <div class="dialog-btns">
+      <button class="small" id="confirmCancel" type="button">取消</button>
+      <button class="small primary" id="confirmOk" type="button">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 服务已停止后的遮罩：此时所有接口都连不上，别让页面一直刷报错 -->
+<div id="stoppedMask" class="mask" hidden>
+  <div class="dialog" role="dialog" aria-modal="true">
+    <h3>采集控制台服务已停止</h3>
+    <div class="dialog-body">
+      <div>已采集的数据、任务记录、日志都<b>完好保留</b>。</div>
+      <div style="margin-top:8px">重新启动：双击 <code>start_ui_hidden.vbs</code>（无窗口）或 <code>start_ui.bat</code>（带黑窗口）。</div>
+      <div style="margin-top:8px;color:var(--sub)">这个页面可以关掉了。</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// 点「停止服务」后置 true：停止轮询，避免页面疯狂刷「连接失败」
+let serviceStopped = false;
+const state = {
+  tab: 'suppliers',
+  sort: { suppliers: { key: 'time', order: 'desc' }, products: { key: 'crawled_at', order: 'desc' } },
+  page: 1,
+  size: 20,
+  keyword: '',
+  status: '',
+  q: '',
+  logTaskId: null,
+  logOffset: 0,
+  logText: '',
+  tasks: [],
+  hasContactAt: false,
+};
+
+const COLS = {
+  suppliers: [
+    { key: '_seq', label: '序号', sortable: false, cls: 'col-seq', render: seqCell },
+    { key: 'contact_phone', label: '公司电话', sortable: true, cls: 'col-phone', render: phoneCell },
+    { key: 'contact_email', label: '邮件', sortable: true },
+    { key: 'contact_status', label: '联系方式状态', sortable: true, render: statusBadge },
+    { key: 'supplier_name', label: '商家名称', sortable: true },
+    { key: 'supplier_url', label: '商家主页', sortable: false, render: linkCell },
+    { key: 'keyword', label: '搜索关键词', sortable: true },
+    { key: 'product_count', label: '产品数', sortable: true },
+    { key: 'time', label: '采集时间', sortable: true, render: timeCell },
+  ],
+  products: [
+    { key: '_seq', label: '序号', sortable: false, cls: 'col-seq', render: seqCell },
+    { key: 'title', label: '标题', sortable: true },
+    { key: 'price', label: '价格', sortable: true },
+    { key: 'moq', label: '起订量', sortable: false },
+    { key: 'sold_count', label: '销量', sortable: true },
+    { key: 'supplier_name', label: '商家名称', sortable: true },
+    { key: 'supplier_url', label: '商家主页', sortable: false, render: linkCell },
+    { key: 'keyword', label: '搜索关键词', sortable: true },
+    { key: 'contact_status', label: '联系方式状态', sortable: true, render: statusBadge },
+    { key: 'crawled_at', label: '采集时间', sortable: true, render: timeCell },
+  ],
+};
+
+function esc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({ error: '返回内容不是 JSON' }));
+  if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function statusBadge(row) {
+  const s = row.contact_status || '未采集';
+  let cls = 'chip';
+  if (s === '成功' || s === '无联系方式') cls += ' ok';
+  else if (s === '未采集') cls += '';
+  else if (s.indexOf('验证') >= 0) cls += ' warn';
+  else cls += ' danger';
+  return '<span class="' + cls + '">' + esc(s) + '</span>';
+}
+
+function linkCell(row) {
+  const url = row.supplier_url || '';
+  if (!url) return '<span class="chip">—</span>';
+  return '<a href="' + esc(url) + '" target="_blank" rel="noopener">打开 ↗</a>';
+}
+
+/* 序号：跨分页连续编号（第 2 页从 21 开始，而不是又从 1 开始） */
+function seqCell(row, seq) {
+  return '<span>' + (seq == null ? '' : seq) + '</span>';
+}
+
+/* 公司电话：号码后面跟一个一键复制按钮 */
+function phoneCell(row) {
+  const v = String(row.contact_phone == null ? '' : row.contact_phone).trim();
+  if (!v) return '<span class="chip">—</span>';
+  return '<span class="phone-num">' + esc(v) + '</span>' +
+    '<button class="copy-btn" type="button" data-copy="' + esc(v) +
+    '" title="复制这个号码">复制</button>';
+}
+
+function timeCell(row) {
+  const t = row.time_display || row.crawled_at || '';
+  if (!t) return '<span class="chip">—</span>';
+  if (row.time_list_only) {
+    return esc(t) + ' <span class="chip" title="该商家还没采过联系方式，显示的是列表采集时间">仅列表</span>';
+  }
+  return esc(t);
+}
+
+/* ---------- 顶部状态 ---------- */
+
+async function refreshStatus() {
+  try {
+    const s = await api('/api/status');
+    $('chipBrowser').textContent = '浏览器 ' + (s.browser_alive ? '存活' : '未运行');
+    $('chipBrowser').className = 'chip ' + (s.browser_alive ? 'ok' : '');
+    $('chipProducts').textContent = '产品 ' + s.products;
+    $('chipSuppliers').textContent = '商家 ' + s.suppliers;
+    $('chipContacted').textContent = '已采联系方式 ' + s.contacted;
+    state.hasContactAt = !!s.has_contact_at;
+    const note = $('timeNote');
+    if (!state.hasContactAt) {
+      note.style.display = '';
+      note.textContent = '采集时间当前显示的是列表采集时间。跑一次任务后会自动补上「联系方式采集时间」，届时按它排序。';
+    } else {
+      note.style.display = 'none';
+    }
+    fillKeywordOptions(s.keywords || []);
+  } catch (e) {
+    $('chipBrowser').textContent = '浏览器 —';
+  }
+}
+
+/* ---------- 关键词组合框（可输入过滤） ---------- */
+
+const kwState = { options: [], open: false, activeIndex: -1 };
+
+function fillKeywordOptions(keywords) {
+  // 后端已按「任务创建时间倒序」排好（没建过任务的历史关键词排最后），这里不再重排
+  kwState.options = keywords || [];
+  if (!kwState.open) renderKeywordList();
+}
+
+function kwMatches(query) {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return kwState.options;
+  return kwState.options.filter((k) => String(k.keyword).toLowerCase().indexOf(q) >= 0);
+}
+
+function highlight(text, query) {
+  const q = (query || '').trim();
+  if (!q) return esc(text);
+  const low = String(text).toLowerCase();
+  const i = low.indexOf(q.toLowerCase());
+  if (i < 0) return esc(text);
+  return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' +
+    esc(text.slice(i + q.length));
+}
+
+function renderKeywordList() {
+  const box = $('fKeywordList');
+  const query = $('fKeyword').value;
+  const rows = kwMatches(query);
+  kwState.activeIndex = -1;
+
+  let html = '';
+  if (!query.trim()) {
+    html += '<div class="combo-item' + (state.keyword ? '' : ' active') + '" data-kw="">' +
+      '<span class="kw">全部关键词</span></div>';
+  }
+  if (!rows.length) {
+    html += '<div class="combo-empty">没有匹配的关键词</div>';
+  } else {
+    html += rows.map((k) => {
+      const active = k.keyword === state.keyword;
+      const cnt = '商家 ' + k.suppliers + ' / 产品 ' + k.products;
+      const tip = k.task_created_at ? ' title="最近建任务：' + esc(k.task_created_at) + '"' : '';
+      return '<div class="combo-item' + (active ? ' active' : '') + '" data-kw="' + esc(k.keyword) + '"' + tip + '>' +
+        '<span class="kw">' + highlight(k.keyword, query) + '</span>' +
+        '<span class="cnt">' + esc(cnt) + '</span></div>';
+    }).join('');
+  }
+  box.innerHTML = html;
+}
+
+function openKeywordList() {
+  kwState.open = true;
+  $('fKeywordList').hidden = false;
+  // 每次都重绘：已展开时继续输入也必须按新字符重新过滤
+  renderKeywordList();
+}
+
+function closeKeywordList() {
+  kwState.open = false;
+  $('fKeywordList').hidden = true;
+  kwState.activeIndex = -1;
+}
+
+function pickKeyword(kw) {
+  state.keyword = kw || '';
+  $('fKeyword').value = kw || '';
+  closeKeywordList();
+  syncKeywordClear();
+  state.page = 1;
+  refreshResults();
+}
+
+/* 输入框里只要有字符（不管是正在输入的过滤字符，还是已选中的关键词）就显示 ✕ */
+function syncKeywordClear() {
+  $('fKeywordClear').hidden = !$('fKeyword').value;
+}
+
+/* 一键清空：清输入框 + 清掉已选关键词 + 立刻回到「全部关键词」，不用再按查询 */
+function clearKeyword() {
+  $('fKeyword').value = '';
+  state.keyword = '';
+  closeKeywordList();
+  syncKeywordClear();
+  state.page = 1;
+  refreshResults();
+  toast('已清空关键词，显示全部');
+}
+
+function moveKeywordActive(delta) {
+  const items = Array.from($('fKeywordList').querySelectorAll('.combo-item'));
+  if (!items.length) return;
+  kwState.activeIndex = (kwState.activeIndex + delta + items.length) % items.length;
+  items.forEach((el, i) => el.classList.toggle('active', i === kwState.activeIndex));
+  items[kwState.activeIndex].scrollIntoView({ block: 'nearest' });
+}
+
+$('fKeyword').onfocus = () => { $('fKeyword').select(); openKeywordList(); };
+$('fKeyword').oninput = () => { openKeywordList(); syncKeywordClear(); };
+$('fKeyword').onkeydown = (ev) => {
+  if (ev.key === 'ArrowDown') { ev.preventDefault(); openKeywordList(); moveKeywordActive(1); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); openKeywordList(); moveKeywordActive(-1); }
+  else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    const items = Array.from($('fKeywordList').querySelectorAll('.combo-item'));
+    if (kwState.activeIndex >= 0 && items[kwState.activeIndex]) {
+      pickKeyword(items[kwState.activeIndex].dataset.kw);
+    } else {
+      const rows = kwMatches($('fKeyword').value);
+      if (rows.length === 1) pickKeyword(rows[0].keyword);
+      else if (!$('fKeyword').value.trim()) pickKeyword('');
+      else toast('没有唯一匹配的关键词，请从下拉里选一个');
+    }
+  } else if (ev.key === 'Escape') {
+    closeKeywordList();
+    $('fKeyword').blur();
+  }
+};
+$('fKeywordArrow').onclick = (ev) => {
+  ev.preventDefault();
+  if (kwState.open) { closeKeywordList(); }
+  else { $('fKeyword').focus(); openKeywordList(); }
+};
+$('fKeywordClear').onclick = (ev) => {
+  ev.preventDefault();
+  ev.stopPropagation();
+  clearKeyword();
+};
+$('fKeywordClear').onmousedown = (ev) => { ev.preventDefault(); };  // 别让输入框先失焦
+$('fKeywordList').onmousedown = (ev) => {
+  // mousedown 先于 blur，必须在这里处理，否则下拉会先被关掉
+  const item = ev.target.closest('.combo-item');
+  if (!item) return;
+  ev.preventDefault();
+  pickKeyword(item.dataset.kw);
+};
+document.addEventListener('click', (ev) => {
+  if (!kwState.open) return;
+  if (ev.target.closest('#kwCombo')) return;
+  // 点到别处：输入框里如果有内容但不是某个关键词，回退成当前已选关键词
+  const typed = $('fKeyword').value.trim();
+  if (typed && !kwState.options.some((k) => k.keyword === typed)) {
+    $('fKeyword').value = state.keyword || '';
+  }
+  syncKeywordClear();
+  closeKeywordList();
+});
+
+/* ---------- 任务队列 ---------- */
+
+const STATUS_TEXT = {
+  queued: ['排队中', ''],
+  running: ['运行中', 'info'],
+  done: ['已完成', 'ok'],
+  failed: ['失败', 'danger'],
+  stopped: ['已停止', 'warn'],
+  interrupted: ['被中断', 'warn'],
+};
+
+function renderTasks() {
+  const box = $('taskList');
+  if (!state.tasks.length) {
+    box.innerHTML = '<div class="empty">暂无任务</div>';
+    return;
+  }
+  box.innerHTML = state.tasks.slice().reverse().map((t) => {
+    const st = STATUS_TEXT[t.status] || [t.status, ''];
+    const p = t.progress || {};
+    const meta = t.status === 'queued'
+      ? '上限 ' + t.max_items + ' 条'
+      : ('产品 ' + (p.products || 0) + ' / 商家 ' + (p.suppliers || 0) + ' / 成功 ' + (p.contacted || 0));
+    let btns = '';
+    if (t.status === 'running') btns += '<button class="small" data-act="stop" data-id="' + esc(t.id) + '">停止</button>';
+    else if (t.status === 'queued') btns += '<button class="small" data-act="cancel" data-id="' + esc(t.id) + '">取消</button>';
+    else btns += '<button class="small" data-act="retry" data-id="' + esc(t.id) + '">重试</button>';
+    // 删除：任何状态都能删（运行中的会先停止再删记录），所以放在最后
+    btns += '<button class="small danger-ghost" data-act="delete" data-id="' + esc(t.id) + '" title="删除这条任务记录">删除</button>';
+    return '<div class="row' + (t.id === state.logTaskId ? ' selected' : '') + '" data-id="' + esc(t.id) + '">' +
+      '<span class="chip ' + st[1] + '">' + st[0] + '</span>' +
+      '<span class="name" title="' + esc(t.note || '') + '">' +
+      '<span class="kw">' + esc(t.keyword) + '</span>' +
+      '<span class="created">创建于 ' + esc(t.created_at || '—') + '</span></span>' +
+      '<span class="meta">' + esc(meta) + '</span>' + btns + '</div>';
+  }).join('');
+}
+
+async function refreshTasks() {
+  try {
+    const data = await api('/api/tasks');
+    state.tasks = data.tasks || [];
+    renderTasks();
+    if (!state.logTaskId && state.tasks.length) {
+      const running = state.tasks.find((t) => t.status === 'running');
+      selectTask((running || state.tasks[state.tasks.length - 1]).id);
+    }
+  } catch (e) { /* 忽略轮询错误 */ }
+}
+
+function selectTask(id) {
+  if (state.logTaskId === id) return;
+  state.logTaskId = id;
+  state.logOffset = 0;
+  state.logText = '';
+  const t = state.tasks.find((x) => x.id === id);
+  $('logTaskName').textContent = t ? t.keyword + ' · ' + id : id;
+  $('logBox').textContent = '加载中…';
+  renderTasks();
+  pollLog();
+}
+
+/* ---------- 日志 ---------- */
+
+function renderLog() {
+  const box = $('logBox');
+  const filter = $('logFilter').value;
+  let lines = state.logText.split('\n');
+  if (filter) lines = lines.filter((l) => l.indexOf(filter) >= 0);
+  if (lines.length > 600) lines = lines.slice(-600);
+  box.innerHTML = lines.map((l) => {
+    const cls = l.indexOf('ERROR') >= 0 ? ' class="err"' : (l.indexOf('WARNING') >= 0 ? ' class="wrn"' : '');
+    return '<span' + cls + '>' + esc(l) + '</span>';
+  }).join('\n');
+  if (!$('logPause').checked) box.scrollTop = box.scrollHeight;
+}
+
+async function pollLog() {
+  if (!state.logTaskId) return;
+  try {
+    const data = await api('/api/tasks/' + encodeURIComponent(state.logTaskId) + '/log?offset=' + state.logOffset);
+    if (data.text) {
+      state.logText += data.text;
+      state.logOffset = data.offset;
+      renderLog();
+    } else if (state.logOffset === 0) {
+      $('logBox').textContent = '这个任务还没有日志';
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+/* ---------- 结果表 ---------- */
+
+async function refreshResults() {
+  const sort = state.sort[state.tab];
+  const params = new URLSearchParams({
+    page: state.page, size: state.size,
+    sort: sort.key, order: sort.order,
+  });
+  if (state.keyword) params.set('keyword', state.keyword);
+  if (state.status && state.tab === 'suppliers') params.set('status', state.status);
+  if (state.q) params.set('q', state.q);
+  try {
+    const data = await api('/api/' + state.tab + '?' + params.toString());
+    renderTable(data);
+  } catch (e) {
+    $('tableWrap').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderTable(data) {
+  const cols = COLS[state.tab];
+  const sort = state.sort[state.tab];
+  const head = cols.map((c) => {
+    if (!c.sortable) {
+      return '<th' + (c.cls ? ' class="' + c.cls + '"' : '') + '>' + esc(c.label) + '</th>';
+    }
+    const active = sort.key === c.key;
+    const arrow = active ? (sort.order === 'desc' ? ' ↓' : ' ↑') : '';
+    const cls = 'sortable' + (active ? ' active' : '') + (c.cls ? ' ' + c.cls : '');
+    return '<th class="' + cls + '" data-key="' + c.key + '">' + esc(c.label) + arrow + '</th>';
+  }).join('');
+  const page = data.page || 1;
+  const body = (data.rows || []).map((row, i) => {
+    const seq = (page - 1) * state.size + i + 1;
+    return '<tr>' + cols.map((c) => {
+      const html = c.render ? c.render(row, seq) : esc(row[c.key] == null || row[c.key] === '' ? '—' : row[c.key]);
+      const raw = c.key === '_seq' ? '' : (row[c.key] == null ? '' : row[c.key]);
+      return '<td' + (c.cls ? ' class="' + c.cls + '"' : '') + ' title="' + esc(raw) + '">' + html + '</td>';
+    }).join('') + '</tr>';
+  }).join('');
+  $('tableWrap').innerHTML = '<table><thead><tr>' + head + '</tr></thead><tbody>' +
+    (body || '<tr><td colspan="' + cols.length + '"><div class="empty">没有数据</div></td></tr>') +
+    '</tbody></table>';
+  const total = data.total || 0;
+  const maxPage = Math.max(1, Math.ceil(total / state.size));
+  $('pagerInfo').textContent = '共 ' + total + ' 条 · 第 ' + data.page + ' / ' + maxPage + ' 页';
+  $('btnPrev').disabled = data.page <= 1;
+  $('btnNext').disabled = data.page >= maxPage;
+  $('fStatus').style.display = state.tab === 'suppliers' ? '' : 'none';
+}
+
+/* ---------- 事件 ---------- */
+
+/* ---------- 新建任务表单的内联提示 ---------- */
+
+function kwMsg(text, kind) {
+  const el = $('kwMsg');
+  const ta = $('kw');
+  if (!text) {
+    el.hidden = true;
+    el.textContent = '';
+    ta.classList.remove('invalid');
+    return;
+  }
+  el.textContent = text;
+  el.className = 'field-msg ' + (kind || 'error');
+  el.hidden = false;
+  ta.classList.toggle('invalid', kind !== 'ok');
+}
+
+$('btnAdd').onclick = async () => {
+  const keywords = $('kw').value.split('\n').map((s) => s.trim()).filter(Boolean);
+  if (!keywords.length) {
+    // 提示就贴在输入框下面，红框 + 抖动 + 自动聚焦，不靠右下角 toast
+    kwMsg('请先填写关键词 —— 每行一个，例如「毛绒玩具」', 'error');
+    const ta = $('kw');
+    ta.focus();
+    ta.classList.remove('shake');
+    void ta.offsetWidth;  // 强制重排，让动画能重复触发
+    ta.classList.add('shake');
+    return;
+  }
+  kwMsg('');
+  $('btnAdd').disabled = true;
+  try {
+    await api('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        keywords,
+        max_items: parseInt($('maxItems').value, 10) || 500,
+        contact: $('chkContact').checked,
+        unattended: $('chkUnattended').checked,
+      }),
+    });
+    $('kw').value = '';
+    kwMsg('已加入队列：' + keywords.join('、'), 'ok');
+    await refreshTasks();
+  } catch (e) {
+    kwMsg('创建失败：' + e.message, 'error');
+  } finally {
+    $('btnAdd').disabled = false;
+  }
+};
+
+// 一开始输入就清掉提示，不用等再次提交
+$('kw').oninput = () => { if (!$('kwMsg').hidden) kwMsg(''); };
+
+/* ---------- 二次确认弹窗 ---------- */
+
+let confirmResolve = null;
+
+function askConfirm(opts) {
+  return new Promise((resolve) => {
+    $('confirmTitle').textContent = opts.title || '请确认';
+    $('confirmBody').innerHTML = opts.bodyHtml || '';
+    const ok = $('confirmOk');
+    ok.textContent = opts.okText || '确认';
+    ok.className = 'small ' + (opts.danger ? 'danger' : 'primary');
+    $('confirmMask').hidden = false;
+    confirmResolve = resolve;
+    ok.focus();
+  });
+}
+
+function closeConfirm(result) {
+  $('confirmMask').hidden = true;
+  const fn = confirmResolve;
+  confirmResolve = null;
+  if (fn) fn(result);
+}
+
+$('confirmOk').onclick = () => closeConfirm(true);
+$('confirmCancel').onclick = () => closeConfirm(false);
+$('confirmMask').onclick = (ev) => { if (ev.target === $('confirmMask')) closeConfirm(false); };
+document.addEventListener('keydown', (ev) => {
+  if ($('confirmMask').hidden) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); closeConfirm(false); }
+});
+
+const RETRY_HINT = {
+  done: '这个任务已经正常跑完。重试会重新排队再跑一遍，已采到的商家会自动跳过。',
+  failed: '这个任务没有正常跑完。重试会重新排队续采，已采数据不会丢。',
+  stopped: '这个任务被手动停止过。重试会重新排队续采，已采数据不会丢。',
+  interrupted: '这个任务被中断过（服务重启）。重试会重新排队续采，已采数据不会丢。',
+};
+
+$('taskList').onclick = async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  const row = ev.target.closest('.row[data-id]');
+  if (btn) {
+    const id = btn.dataset.id;
+    const act = btn.dataset.act;
+    const task = state.tasks.find((t) => t.id === id) || {};
+    const st = STATUS_TEXT[task.status] || [task.status || '未知', ''];
+
+    // 重试 / 取消 / 删除都会改变任务状态，必须二次确认（2026-12-12 用户要求：
+    // 之前点一下就直接重试了，容易误触）。「停止」不加确认，紧急止损时确认反而碍事。
+    if (act === 'retry' || act === 'cancel' || act === 'delete') {
+      const head =
+        '<div><span class="kv">关键词：</span><b>' + esc(task.keyword || '—') + '</b></div>' +
+        '<div><span class="kv">当前状态：</span><b>' + esc(st[0]) + '</b></div>' +
+        '<div><span class="kv">商品上限：</span>' + esc(task.max_items) + ' 条</div>' +
+        '<div style="margin-top:8px">';
+      let title = '确认重试这个任务？';
+      let body = '';
+      let okText = '确认重试';
+      let danger = false;
+      if (act === 'retry') {
+        body = esc(RETRY_HINT[task.status] || '重试会重新排队再跑一遍。');
+      } else if (act === 'cancel') {
+        title = '确认取消这个排队中的任务？';
+        body = '任务会从队列里撤下来，<b>任务记录和日志都会保留</b>，之后随时可以重试。';
+        okText = '确认取消';
+      } else {
+        title = '确认删除这个任务？';
+        body = (task.status === 'running'
+          ? '任务正在运行，删除会<b>先停止它</b>再删除记录。<br>'
+          : '') +
+          '删除只是把这条任务记录从列表里去掉，<b>已采集的数据和 Excel 都不会受影响</b>。';
+        okText = '确认删除';
+        danger = true;
+      }
+      const ok = await askConfirm({ title, bodyHtml: head + body + '</div>', okText, danger });
+      if (!ok) return;
+    }
+
+    try {
+      if (act === 'stop' || act === 'cancel') {
+        await api('/api/tasks/' + encodeURIComponent(id) + '/stop', { method: 'POST' });
+      } else if (act === 'retry') {
+        await api('/api/tasks/' + encodeURIComponent(id) + '/retry', { method: 'POST' });
+      } else if (act === 'delete') {
+        await api('/api/tasks/' + encodeURIComponent(id), { method: 'DELETE' });
+        if (state.logTaskId === id) {
+          state.logTaskId = null;
+          state.logText = '';
+          state.logOffset = 0;
+          $('logTaskName').textContent = '未选择任务';
+          $('logBox').textContent = '选择左侧任务查看日志';
+        }
+      }
+      const msg = {
+        stop: '已请求停止（已采数据不会丢）',
+        cancel: '已取消排队（记录保留，可重试）',
+        retry: '已重新排队',
+        delete: '已删除任务记录',
+      }[act] || '已处理';
+      toast(msg);
+      await refreshTasks();
+    } catch (e) {
+      toast('操作失败：' + e.message);
+    }
+    return;
+  }
+  if (row) selectTask(row.dataset.id);
+};
+
+$('btnCheckLogin').onclick = async () => {
+  $('btnCheckLogin').disabled = true;
+  $('chipLogin').textContent = '登录态 检查中…';
+  try {
+    const r = await api('/api/check-login', { method: 'POST' });
+    const ok = r.ok && (r.output || '').indexOf('登录成功') >= 0;
+    $('chipLogin').textContent = '登录态 ' + (ok ? '已登录' : '未登录');
+    $('chipLogin').className = 'chip ' + (ok ? 'ok' : 'danger');
+    toast(ok ? '登录态正常' : '登录态检查未通过，详见日志面板');
+    if (r.output) {
+      state.logText = r.output;
+      $('logTaskName').textContent = '登录态检查';
+      $('logBox').innerHTML = '';
+      renderLog();
+    }
+  } catch (e) {
+    $('chipLogin').textContent = '登录态 检查失败';
+    $('chipLogin').className = 'chip danger';
+    toast('检查失败：' + e.message);
+  } finally {
+    $('btnCheckLogin').disabled = false;
+    refreshStatus();
+  }
+};
+
+$('btnShutdown').onclick = async () => {
+  const running = state.tasks.some((t) => t.status === 'running');
+  const ok = await askConfirm({
+    title: '确认停止采集控制台服务？',
+    bodyHtml:
+      '<div>停止后这个页面就打不开了，<b>已采集的数据、任务记录、日志都不会受影响</b>。</div>' +
+      (running
+        ? '<div style="margin-top:8px;color:var(--danger)"><b>注意：现在有任务正在运行。</b>' +
+          '停止服务不会杀掉它，它会在后台继续跑完，但页面看不到进度 —— 建议先点任务上的「停止」。</div>'
+        : '') +
+      '<div style="margin-top:8px;color:var(--sub)">这次停止只影响本次运行；' +
+      '如果配了开机自启，下次开机还会自动起来。</div>',
+    okText: '确认停止服务',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api('/api/shutdown', { method: 'POST' });
+  } catch (e) {
+    /* 服务可能已经先一步退出了，忽略 */
+  }
+  serviceStopped = true;
+  $('stoppedMask').hidden = false;
+};
+
+$('logFilter').onchange = renderLog;
+$('logPause').onchange = () => { if (!$('logPause').checked) renderLog(); };
+$('btnClearLog').onclick = () => { state.logText = ''; renderLog(); };
+
+document.querySelectorAll('.tab').forEach((tab) => {
+  tab.onclick = () => {
+    document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    state.tab = tab.dataset.tab;
+    state.page = 1;
+    refreshResults();
+  };
+});
+
+/* 复制到剪贴板：优先 Clipboard API（127.0.0.1 属于安全上下文），失败退回 execCommand */
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text);
+  }
+  return new Promise((resolve, reject) => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try {
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) resolve(); else reject(new Error('浏览器拒绝了复制请求'));
+    } catch (e) {
+      document.body.removeChild(ta);
+      reject(e);
+    }
+  });
+}
+
+$('tableWrap').onclick = async (ev) => {
+  // 复制按钮优先处理（它在 td 里，不能落到下面的表头排序逻辑）
+  const copyBtn = ev.target.closest('button[data-copy]');
+  if (copyBtn) {
+    const text = copyBtn.dataset.copy;
+    try {
+      await copyText(text);
+      const old = copyBtn.textContent;
+      copyBtn.textContent = '已复制 ✓';
+      copyBtn.classList.add('copied');
+      setTimeout(() => {
+        copyBtn.textContent = old;
+        copyBtn.classList.remove('copied');
+      }, 1500);
+      toast('已复制：' + text);
+    } catch (e) {
+      toast('复制失败：' + e.message);
+    }
+    return;
+  }
+  const th = ev.target.closest('th.sortable');
+  if (!th) return;
+  const key = th.dataset.key;
+  const cur = state.sort[state.tab];
+  if (cur.key === key) cur.order = cur.order === 'desc' ? 'asc' : 'desc';
+  else { cur.key = key; cur.order = 'desc'; }
+  state.page = 1;
+  refreshResults();
+};
+
+function applyFilters() {
+  // 关键词只认「从下拉里选中的那个」：输入框里的过滤字符不是筛选值，
+  // 直接拿它当关键词会查不到任何数据
+  const typed = $('fKeyword').value.trim();
+  if (typed && !kwState.options.some((k) => k.keyword === typed)) {
+    $('fKeyword').value = state.keyword || '';
+    toast('关键词请从下拉里选；输入框里的字符只用于过滤列表');
+  }
+  syncKeywordClear();
+  state.status = $('fStatus').value;
+  state.q = $('fQuery').value.trim();
+  state.page = 1;
+  refreshResults();
+}
+$('btnSearch').onclick = applyFilters;
+$('fStatus').onchange = applyFilters;
+$('fQuery').onkeydown = (ev) => { if (ev.key === 'Enter') applyFilters(); };
+$('btnPrev').onclick = () => { if (state.page > 1) { state.page--; refreshResults(); } };
+$('btnNext').onclick = () => { state.page++; refreshResults(); };
+$('btnExport').onclick = () => {
+  if (!state.keyword) { toast('请先在筛选里选择一个关键词'); return; }
+  window.location = '/api/export?keyword=' + encodeURIComponent(state.keyword);
+};
+
+/* ---------- 轮询 ---------- */
+
+async function tick() {
+  if (serviceStopped) return;
+  await refreshStatus();
+  await refreshTasks();
+  await pollLog();
+  const running = state.tasks.some((t) => t.status === 'running');
+  if (running) refreshResults();
+}
+
+syncKeywordClear();
+refreshResults();
+tick();
+setInterval(tick, 2000);
+setInterval(() => { if (!serviceStopped) refreshResults(); }, 15000);
+</script>
+</body>
+</html>
