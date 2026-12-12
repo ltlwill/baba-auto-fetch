@@ -186,6 +186,7 @@ textarea.invalid,input.invalid{border-color:var(--danger);background:#fff8f7}
       </select>
       <input type="text" id="fQuery" placeholder="搜索商家 / 邮件 / 电话 / 标题">
       <button class="small" id="btnSearch">查询</button>
+      <button class="small" id="btnReset" title="清空全部筛选条件，恢复默认排序并回到第 1 页">重置</button>
       <button class="small" id="btnExport">导出 Excel</button>
     </div>
     <div class="hint" id="timeNote" style="display:none;margin:0 0 10px"></div>
@@ -956,13 +957,54 @@ function applyFilters() {
   refreshResults();
 }
 $('btnSearch').onclick = applyFilters;
+/* 一键重置：关键词 / 状态 / 搜索词 / 排序 / 页码 / 标签页全部回到初始状态 */
+$('btnReset').onclick = () => {
+  $('fKeyword').value = '';
+  $('fStatus').value = '';
+  $('fQuery').value = '';
+  state.keyword = '';
+  state.status = '';
+  state.q = '';
+  state.page = 1;
+  state.sort.suppliers = { key: 'time', order: 'desc' };
+  state.sort.products = { key: 'crawled_at', order: 'desc' };
+  // 标签页回到「商家汇总」（初始状态）
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.tab === 'suppliers');
+  });
+  state.tab = 'suppliers';
+  closeKeywordList();
+  syncKeywordClear();
+  kwState.options = [];
+  refreshResults();
+  toast('已重置全部查询条件');
+};
 $('fStatus').onchange = applyFilters;
 $('fQuery').onkeydown = (ev) => { if (ev.key === 'Enter') applyFilters(); };
 $('btnPrev').onclick = () => { if (state.page > 1) { state.page--; refreshResults(); } };
 $('btnNext').onclick = () => { state.page++; refreshResults(); };
-$('btnExport').onclick = () => {
-  if (!state.keyword) { toast('请先在筛选里选择一个关键词'); return; }
-  window.location = '/api/export?keyword=' + encodeURIComponent(state.keyword);
+$('btnExport').onclick = async () => {
+  // 所见即所得：把当前筛选条件（含排序）带给后端，导出全部匹配行，不受分页限制、
+  // 也不再强制选关键词。先确认有数据，避免下一次空 Excel。
+  const q = new URLSearchParams({
+    tab: state.tab,
+    keyword: state.keyword || '',
+    status: state.tab === 'suppliers' ? (state.status || '') : '',
+    q: state.q || '',
+    sort: state.sort[state.tab].key,
+    order: state.sort[state.tab].order,
+  });
+  $('btnExport').disabled = true;
+  try {
+    const check = await api('/api/' + state.tab + '?' + q.toString() + '&size=1');
+    if (!check.total) { toast('当前筛选条件下没有数据，换一下筛选试试'); return; }
+    toast('正在生成 Excel…');
+    window.location = '/api/export?' + q.toString();
+  } catch (e) {
+    toast('导出失败：' + e.message);
+  } finally {
+    $('btnExport').disabled = false;
+  }
 };
 
 /* ---------- 轮询 ---------- */

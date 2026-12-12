@@ -108,7 +108,7 @@ def order_clause(expr: str, order: str) -> str:
 # ---------------- 查询 ----------------
 
 
-def query_suppliers(params: dict) -> dict:
+def query_suppliers(params: dict, export_mode: bool = False) -> dict:
     keyword = (params.get("keyword") or "").strip()
     status = (params.get("status") or "").strip()
     q = (params.get("q") or "").strip()
@@ -164,11 +164,14 @@ def query_suppliers(params: dict) -> dict:
         ]
         if has_contact_at:
             select_cols.append("contact_at")
-        sql = (
-            f"SELECT {', '.join(select_cols)}, {time_expr} AS time_display "
-            f"FROM suppliers {where_sql} {order_clause(sort_expr, order)} LIMIT ? OFFSET ?"
-        )
-        rows = [dict(r) for r in conn.execute(sql, [*args, size, (page - 1) * size]).fetchall()]
+        # 导出模式取全部列（含 supplier_id 等页面不显示的字段），页面模式只取用到的列
+        select_sql = "*" if export_mode else f"{', '.join(select_cols)}, {time_expr} AS time_display"
+        sql = f"SELECT {select_sql} FROM suppliers {where_sql} {order_clause(sort_expr, order)}"
+        if export_mode:
+            rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+        else:
+            rows = [dict(r) for r in conn.execute(
+                sql + " LIMIT ? OFFSET ?", [*args, size, (page - 1) * size]).fetchall()]
         for row in rows:
             row.setdefault("contact_at", "")
             # 只有库里有 contact_at 列时才判断「仅列表」。
@@ -176,7 +179,7 @@ def query_suppliers(params: dict) -> dict:
             # 这时候时间一律是列表时间，不能因为「没有 contact_at」就误标成「仅列表」——
             # 那些行其实早就采到联系方式了。
             row["time_list_only"] = bool(
-                has_contact_at and row["time_display"] and not (row.get("contact_at") or "")
+                has_contact_at and row.get("time_display") and not (row.get("contact_at") or "")
             )
     finally:
         conn.close()
@@ -192,7 +195,7 @@ def query_suppliers(params: dict) -> dict:
     }
 
 
-def query_products(params: dict) -> dict:
+def query_products(params: dict, export_mode: bool = False) -> dict:
     keyword = (params.get("keyword") or "").strip()
     q = (params.get("q") or "").strip()
     sort = (params.get("sort") or "crawled_at").strip()
@@ -213,12 +216,17 @@ def query_products(params: dict) -> dict:
     conn = db_connect()
     try:
         total = conn.execute(f"SELECT COUNT(*) FROM products {where_sql}", args).fetchone()[0]
-        sql = (
-            "SELECT product_id, title, price, moq, sold_count, supplier_name, supplier_url, "
-            "keyword, contact_status, detail_url, crawled_at "
-            f"FROM products {where_sql} {order_clause(sort_expr, order)} LIMIT ? OFFSET ?"
+        select_sql = (
+            "*" if export_mode else
+            "product_id, title, price, moq, sold_count, supplier_name, supplier_url, "
+            "keyword, contact_status, detail_url, crawled_at"
         )
-        rows = [dict(r) for r in conn.execute(sql, [*args, size, (page - 1) * size]).fetchall()]
+        sql = f"SELECT {select_sql} FROM products {where_sql} {order_clause(sort_expr, order)}"
+        if export_mode:
+            rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+        else:
+            rows = [dict(r) for r in conn.execute(
+                sql + " LIMIT ? OFFSET ?", [*args, size, (page - 1) * size]).fetchall()]
     finally:
         conn.close()
     return {"rows": rows, "total": total, "page": page, "size": size, "sort": sort, "order": order}
@@ -329,6 +337,61 @@ def find_excel(keyword: str) -> Path | None:
     return max(files, key=lambda p: p.stat().st_mtime)
 
 
+# ---------------- 按当前筛选结果导出 Excel ----------------
+
+
+def build_filtered_excel(params: dict) -> bytes:
+    """按页面的筛选条件（关键词/状态/搜索/排序）导出全部匹配行。
+
+    2026-12-12 用户要求：导出不再强制选关键词，而是「所见即所得」——
+    页面上筛出什么就导出什么。导出的是**全部匹配行**（不受当前分页 20 条限制），
+    排序也跟随页面当前选择。商家 / 产品各一个 sheet，与采集时生成的 Excel 结构一致。
+
+    生成到内存字节流，不落盘：避免文件锁、临时文件残留，也不污染 data/ 目录。
+    """
+    import io  # noqa: PLC0415
+
+    from openpyxl import Workbook  # noqa: PLC0415
+
+    from core.store import (  # noqa: PLC0415
+        COLUMNS,
+        SUPPLIER_EXPORT_COLUMNS,
+        Store,
+    )
+
+    sup = query_suppliers(params, export_mode=True)
+    prod = query_products(params, export_mode=True)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "商家汇总"
+    Store._fill_sheet(ws, sup["rows"], SUPPLIER_EXPORT_COLUMNS, widths={
+        "supplier_name": 34, "supplier_url": 46, "keyword": 18,
+        "contact_email": 30, "contact_phone": 20, "contact_status": 16,
+        "product_count": 10, "supplier_id": 16, "supplier_location": 14,
+        "supplier_years": 12, "crawled_at": 20, "contact_at": 20,
+    })
+
+    ws2 = wb.create_sheet("产品明细")
+    Store._fill_sheet(ws2, prod["rows"], COLUMNS, widths={
+        "product_id": 18, "title": 55, "price": 14, "moq": 12,
+        "sold_count": 12, "supplier_name": 30, "supplier_url": 40,
+        "detail_url": 40, "keyword": 16,
+    })
+
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()
+
+
+def export_filename(params: dict) -> str:
+    keyword = (params.get("keyword") or "").strip()
+    tab = (params.get("tab") or "suppliers").strip()
+    parts = ["alibaba", keyword or "全部", tab, time.strftime("%Y%m%d_%H%M%S")]
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in "_".join(parts))
+    return safe[:120] + ".xlsx"
+
+
 # ---------------- HTTP ----------------
 
 
@@ -349,8 +412,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_file(self, path: Path, content_type: str, download_name: str = "") -> None:
-        data = path.read_bytes()
+    def _send_bytes(self, data: bytes, content_type: str, download_name: str = "") -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -362,6 +424,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_file(self, path: Path, content_type: str, download_name: str = "") -> None:
+        self._send_bytes(path.read_bytes(), content_type, download_name)
 
     def _read_body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -410,18 +475,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(query_products(params))
                 return
             if path == "/api/export":
-                keyword = (params.get("keyword") or "").strip()
-                if not keyword:
-                    self._send_json({"error": "缺少 keyword 参数"}, 400)
+                # 按当前筛选结果导出（不再强制选关键词，所见即所得）
+                data = build_filtered_excel(params)
+                if not data:
+                    self._send_json({"error": "当前筛选条件下没有数据可导出"}, 404)
                     return
-                excel = find_excel(keyword)
-                if not excel:
-                    self._send_json({"error": f"没有找到「{keyword}」的 Excel，请先跑一次任务"}, 404)
-                    return
-                self._send_file(
-                    excel,
+                self._send_bytes(
+                    data,
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    download_name=excel.name,
+                    download_name=export_filename(params),
                 )
                 return
             self._send_json({"error": "not found"}, 404)
