@@ -749,9 +749,11 @@ $('taskList').onclick = async (ev) => {
     const task = state.tasks.find((t) => t.id === id) || {};
     const st = STATUS_TEXT[task.status] || [task.status || '未知', ''];
 
-    // 重试 / 取消 / 删除都会改变任务状态，必须二次确认（2026-12-12 用户要求：
-    // 之前点一下就直接重试了，容易误触）。「停止」不加确认，紧急止损时确认反而碍事。
-    if (act === 'retry' || act === 'cancel' || act === 'delete') {
+    // 停止 / 重试 / 取消 / 删除都会改变任务状态，全部二次确认。
+    // 2026-12-12：原先「停止」为紧急止损没加确认，但误点一下就中断长跑任务，
+    // 损失远大于多一次点击，按用户要求补上。
+    if (act === 'stop' || act === 'retry' || act === 'cancel' || act === 'delete') {
+      const prog = task.progress || {};
       const head =
         '<div><span class="kv">关键词：</span><b>' + esc(task.keyword || '—') + '</b></div>' +
         '<div><span class="kv">当前状态：</span><b>' + esc(st[0]) + '</b></div>' +
@@ -761,7 +763,15 @@ $('taskList').onclick = async (ev) => {
       let body = '';
       let okText = '确认重试';
       let danger = false;
-      if (act === 'retry') {
+      if (act === 'stop') {
+        title = '确认停止这个任务？';
+        body = '当前进度：产品 <b>' + (prog.products || 0) + '</b> / 商家 <b>' +
+          (prog.suppliers || 0) + '</b> / 成功 <b>' + (prog.contacted || 0) + '</b><br>' +
+          '停止后本轮不再继续往下采。<b>已采数据不会丢</b>，之后点「重试」可续采，' +
+          '已成功的商家会自动跳过。';
+        okText = '确认停止';
+        danger = true;
+      } else if (act === 'retry') {
         body = esc(RETRY_HINT[task.status] || '重试会重新排队再跑一遍。');
       } else if (act === 'cancel') {
         title = '确认取消这个排队中的任务？';
