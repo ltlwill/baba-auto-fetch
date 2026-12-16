@@ -22,7 +22,9 @@ header h1{font-size:16px;font-weight:600;margin:0}
 .chip.info{background:var(--info-soft);color:var(--info)}
 .spacer{flex:1}
 main{padding:16px 20px 40px;display:flex;flex-direction:column;gap:16px}
-.grid{display:grid;grid-template-columns:260px minmax(0,1fr) minmax(0,1fr);gap:16px}
+.grid{display:grid;grid-template-columns:260px minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch}
+/* 三列卡片等高；卡片内部纵向 flex，让任务队列能填满剩余空间 */
+.grid>.card{display:flex;flex-direction:column;min-height:0}
 @media (max-width:1100px){.grid{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;min-width:0}
 .card h2{font-size:14px;font-weight:600;margin:0 0 12px}
@@ -37,13 +39,21 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{filter:brightness(1.06)}
 button.small{padding:3px 9px;font-size:12px}
 button:disabled{opacity:.5;cursor:not-allowed}
-.row{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--border)}
+/* 任务队列：两个诉求同时满足 ——
+   ① flex:1 填满卡片剩余高度，消除底部空白（比右侧日志框 260px 更高）；
+   ② max-height:420px 封顶，任务再多也只在框内滚动，绝不把卡片/整页撑高。
+   min-height:260px 保证窄屏/任务少时可视区；overflow-x:hidden 防止横向滚动条。 */
+#taskList{flex:1;min-height:260px;max-height:420px;overflow-y:auto;overflow-x:hidden}
+#taskList::-webkit-scrollbar{width:8px}
+#taskList::-webkit-scrollbar-thumb{background:#d5d8dc;border-radius:4px}
+#taskList::-webkit-scrollbar-thumb:hover{background:#b9bec5}
+.row{display:flex;align-items:center;gap:8px;padding:9px 2px;border-top:1px solid var(--border)}
 .row:first-of-type{border-top:none}
 .row .name{flex:1;min-width:0;overflow:hidden}
 .row .name .kw{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .name .created{display:block;font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .meta{font-size:12px;color:var(--sub);white-space:nowrap}
-.row.selected{background:var(--accent-soft);margin:0 -8px;padding-left:8px;padding-right:8px;border-radius:6px}
+.row.selected{background:var(--accent-soft);border-radius:6px}
 .empty{color:var(--sub);font-size:13px;padding:12px 0}
 #logBox{font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.55;background:#0f1115;color:#d7dbe0;border-radius:8px;padding:10px 12px;height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all}
 #logBox .err{color:#ff8a80}
@@ -193,8 +203,10 @@ textarea.invalid,input.invalid{border-color:var(--danger);background:#fff8f7}
     <div id="tableWrap"><div class="empty">加载中…</div></div>
     <div class="pager">
       <span id="pagerInfo">—</span>
-      <button class="small" id="btnPrev">上一页</button>
-      <button class="small" id="btnNext">下一页</button>
+      <button class="small" id="btnFirst" title="第一页">« 首页</button>
+      <button class="small" id="btnPrev">‹ 上一页</button>
+      <button class="small" id="btnNext">下一页 ›</button>
+      <button class="small" id="btnLast" title="最后一页">末页 »</button>
     </div>
   </div>
 </main>
@@ -234,6 +246,7 @@ const state = {
   sort: { suppliers: { key: 'time', order: 'desc' }, products: { key: 'crawled_at', order: 'desc' } },
   page: 1,
   size: 20,
+  maxPage: 1,
   keyword: '',
   status: '',
   q: '',
@@ -639,9 +652,14 @@ function renderTable(data) {
     '</tbody></table>';
   const total = data.total || 0;
   const maxPage = Math.max(1, Math.ceil(total / state.size));
+  state.maxPage = maxPage;
   $('pagerInfo').textContent = '共 ' + total + ' 条 · 第 ' + data.page + ' / ' + maxPage + ' 页';
-  $('btnPrev').disabled = data.page <= 1;
-  $('btnNext').disabled = data.page >= maxPage;
+  // 首页/上一页在首页禁用；末页/下一页在末页禁用
+  const atFirst = data.page <= 1, atLast = data.page >= maxPage;
+  $('btnFirst').disabled = atFirst;
+  $('btnPrev').disabled = atFirst;
+  $('btnNext').disabled = atLast;
+  $('btnLast').disabled = atLast;
   $('fStatus').style.display = state.tab === 'suppliers' ? '' : 'none';
 }
 
@@ -981,8 +999,17 @@ $('btnReset').onclick = () => {
 };
 $('fStatus').onchange = applyFilters;
 $('fQuery').onkeydown = (ev) => { if (ev.key === 'Enter') applyFilters(); };
-$('btnPrev').onclick = () => { if (state.page > 1) { state.page--; refreshResults(); } };
-$('btnNext').onclick = () => { state.page++; refreshResults(); };
+// 统一翻页：目标页夹在 [1, maxPage] 内，越界不动；页码没变也不重复请求
+function gotoPage(target) {
+  const p = Math.max(1, Math.min(state.maxPage, target));
+  if (p === state.page) return;
+  state.page = p;
+  refreshResults();
+}
+$('btnFirst').onclick = () => gotoPage(1);
+$('btnPrev').onclick = () => gotoPage(state.page - 1);
+$('btnNext').onclick = () => gotoPage(state.page + 1);
+$('btnLast').onclick = () => gotoPage(state.maxPage);
 $('btnExport').onclick = async () => {
   // 所见即所得：把当前筛选条件（含排序）带给后端，导出全部匹配行，不受分页限制、
   // 也不再强制选关键词。先确认有数据，避免下一次空 Excel。
