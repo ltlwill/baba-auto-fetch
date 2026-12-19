@@ -543,10 +543,14 @@ function renderTasks() {
     if (t.status === 'running') btns += '<button class="small" data-act="stop" data-id="' + esc(t.id) + '">停止</button>';
     else if (t.status === 'queued') btns += '<button class="small" data-act="cancel" data-id="' + esc(t.id) + '">取消</button>';
     else {
-      // 已完成的叫「重采」= 强制从头爬（--force-list）；已停止的叫「开始」；
-      // 失败/被中断的仍叫「重试」。三者都走 /retry，靠 data-force 区分是否带 --force-list。
+      // 已完成的叫「重采」= 强制从头爬（--force-list）；
+      // 已停止的：采到一半被停（started_at 有值）叫「继续」，排队时取消叫「开始」；
+      // 失败/被中断的仍叫「重试」。都走 /retry，靠 data-force 区分是否带 --force-list。
       const isDone = t.status === 'done';
-      const label = isDone ? '重采' : (t.status === 'stopped' ? '开始' : '重试');
+      let label;
+      if (isDone) label = '重采';
+      else if (t.status === 'stopped') label = t.started_at ? '继续' : '开始';
+      else label = '重试';
       btns += '<button class="small" data-act="retry" data-force="' + (isDone ? '1' : '0') +
         '" data-id="' + esc(t.id) + '">' + label + '</button>';
     }
@@ -772,9 +776,17 @@ const RETRY_CONFIRM = {
   },
   stopped: {
     title: '确认开始这个任务？', okText: '确认开始',
-    hint: '这个任务被停止过。开始后会重新排队续采：'
-        + '若库里商品数已达上限，会直接跳过商品采集、进入联系方式阶段；已采数据不会丢。',
+    hint: '这个任务在排队时被取消，还没真正开始采集。开始后会重新排队：'
+        + '若库里商品数已达上限，会跳过商品采集、直接进入联系方式阶段。',
     toast: '已开始（续采）',
+  },
+  // 中途停止的任务（started_at 有值）：采到一半停下，措辞用「继续」更贴切。
+  // 底层逻辑和「开始」完全一样（普通续采 force=0），只是文案区分。
+  stoppedMidway: {
+    title: '确认继续这个任务？', okText: '确认继续',
+    hint: '这个任务采到一半被停止了。继续后会重新排队，从上次停下的地方接着采：'
+        + '已采到的商家会自动跳过，已采数据不会丢。',
+    toast: '已继续（从上次停止处续采）',
   },
   failed: {
     title: '确认重试这个任务？', okText: '确认重试',
@@ -787,6 +799,13 @@ const RETRY_CONFIRM = {
     toast: '已重新排队',
   },
 };
+
+// stopped 任务分两种：采到一半被停（started_at 有值）→「继续」；排队时取消→「开始」。
+// 两者都是普通续采（force=0），只是文案不同。
+function retryCfg(task) {
+  if (task.status === 'stopped' && task.started_at) return RETRY_CONFIRM.stoppedMidway;
+  return RETRY_CONFIRM[task.status] || RETRY_CONFIRM.failed;
+}
 
 $('taskList').onclick = async (ev) => {
   const btn = ev.target.closest('button[data-act]');
@@ -820,7 +839,7 @@ $('taskList').onclick = async (ev) => {
         okText = '确认停止';
         danger = true;
       } else if (act === 'retry') {
-        const cfg = RETRY_CONFIRM[task.status] || RETRY_CONFIRM.failed;
+        const cfg = retryCfg(task);
         title = cfg.title;
         okText = cfg.okText;
         body = cfg.hint;
@@ -862,7 +881,7 @@ $('taskList').onclick = async (ev) => {
         }
       }
       const msg = act === 'retry'
-        ? (RETRY_CONFIRM[task.status] || RETRY_CONFIRM.failed).toast
+        ? retryCfg(task).toast
         : ({
             stop: '已请求停止（已采数据不会丢）',
             cancel: '已取消排队（记录保留，可重试）',

@@ -613,7 +613,8 @@ def fetch_contact_by_supplier(
                     logger.warning(f"完整版 IM 窗口 {wait_seconds} 秒内未打开，重试点击箭头")
 
                 if im_window is not None:
-                    im_window.bring_to_front()
+                    # 2026-12-19：不主动 bring_to_front —— 采集期浏览器在屏幕外启动，
+                    # 置顶会把 IM 窗口拉回屏幕抢焦点。有人值守时窗口本就可见，无需置顶。
                     human_delay(3.0, 5.0)
                     logger.info(f"IM 窗口已就绪: {im_window.url[:70]}")
 

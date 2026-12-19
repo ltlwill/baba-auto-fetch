@@ -54,11 +54,19 @@ def close_page_safely(page: Page | None, wait: float = 0.3) -> None:
 
 
 class BrowserManager:
-    def __init__(self, chrome_path: str, user_data_dir: str, debug_port: int = 9222) -> None:
+    def __init__(
+        self,
+        chrome_path: str,
+        user_data_dir: str,
+        debug_port: int = 9222,
+        minimize_on_connect: bool = True,
+    ) -> None:
         self.chrome_path = chrome_path
         self.user_data_dir = user_data_dir
         self.debug_port = debug_port
         self.endpoint = f"http://127.0.0.1:{debug_port}"
+        # 采集期间是否把浏览器窗口最小化到后台（避免抢焦点打扰用户）
+        self.minimize_on_connect = minimize_on_connect
         self._pw = None
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
@@ -127,9 +135,20 @@ class BrowserManager:
             "--disable-infobars",
             # 保持正常用户行为
             "--window-size=1920,1080",
-            "--start-maximized",
-            "https://www.alibaba.com/",
         ]
+        if self.minimize_on_connect:
+            # 2026-12-19 用户要求：采集期间浏览器不要弹出来抢焦点。
+            # 关键实测：事后 CDP setWindowBounds(minimized) 不可靠 —— 每 new_page()
+            # （联系方式阶段每个商家都开新标签页）窗口会自动变回 normal 弹出来。
+            # 从源头用 --window-position 把窗口放到屏幕外才是根治：
+            # 实测反复 new_page() 后窗口始终停在 (-32000,-32000)，不再弹出。
+            # 注意不能同时用 --start-maximized —— 它会覆盖 position 把窗口拉回屏幕。
+            # 页面渲染/DOM/点击/定时器均不受影响（视口尺寸由 --window-size 保证）。
+            args.append("--window-position=-32000,-32000")
+            logger.info("浏览器将在屏幕外启动（采集期不弹窗、不抢焦点）")
+        else:
+            args.append("--start-maximized")
+        args.append("https://www.alibaba.com/")
         logger.info("正在启动专用 Chrome ...")
         subprocess.Popen(args, close_fds=True)
 
@@ -154,7 +173,53 @@ class BrowserManager:
         )
         self._stealth()
         logger.info(f"已接管 Chrome，当前标签页数: {len(self.context.pages)}")
+        # 采集期不弹窗（2026-12-19 二次修复）：
+        # launch() 的 --window-position 只在「真正新启动 Chrome」时生效；若 9222 端口
+        # 已有 Chrome（如 start_chrome.bat 用 --start-maximized 启动、或上次残留），
+        # launch() 会直接复用，屏幕外参数从没机会生效 —— 这正是「打开商家页仍弹窗」的根因。
+        # 所以接管后必须主动用 CDP 把窗口移到屏幕外，覆盖「复用已有窗口」这条真实路径。
+        if self.minimize_on_connect:
+            self.move_windows_offscreen()
         return self.browser, self.context
+
+    def move_windows_offscreen(self) -> None:
+        """把接管到的所有浏览器窗口移到屏幕外（协议级），采集期不遮挡桌面、不抢焦点。
+
+        2026-12-19 实测两种 CDP 方案的差别：
+          - setWindowBounds(windowState=minimized)：每 new_page() 会被激活弹回 normal —— 失败
+          - setWindowBounds(normal + left/top=-32000)：反复 new_page() 窗口始终停在屏幕外 —— 成功
+        原因：窗口处于 normal 且坐标在屏幕外时，Chrome 的标签激活机制不会去改它的坐标。
+        保留窗口原宽高，避免视口变化影响页面渲染/采集。失败不影响采集，仅记录。
+        """
+        if self.context is None:
+            return
+        seen: set[int] = set()
+        for page in list(self.context.pages):
+            try:
+                if page.is_closed():
+                    continue
+                cdp = self.context.new_cdp_session(page)
+                window_id = cdp.send("Browser.getWindowForTarget").get("windowId")
+                if not window_id or window_id in seen:
+                    continue
+                seen.add(window_id)
+                bounds = cdp.send("Browser.getWindowBounds", {"windowId": window_id})["bounds"]
+                cdp.send(
+                    "Browser.setWindowBounds",
+                    {
+                        "windowId": window_id,
+                        "bounds": {
+                            "windowState": "normal",
+                            "left": -32000,
+                            "top": -32000,
+                            "width": bounds.get("width", 1920),
+                            "height": bounds.get("height", 1080),
+                        },
+                    },
+                )
+                logger.info("浏览器窗口已移到屏幕外（采集期不弹窗、不抢焦点）")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"移动窗口到屏幕外失败（忽略，不影响采集）: {str(exc)[:80]}")
 
     def _stealth(self) -> None:
         """对已有页面注入脚本，去掉最明显的自动化标志。

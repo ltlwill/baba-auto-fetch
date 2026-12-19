@@ -81,6 +81,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--attended", action="store_true", help="有人值守：遇验证码暂停，等你回终端按回车")
     parser.add_argument("--keep-browser", action="store_true", help="跑完保留浏览器窗口（默认行为）")
     parser.add_argument(
+        "--show-window",
+        action="store_true",
+        help="采集时保持浏览器窗口可见（默认无人值守时最小化到后台，不抢焦点）",
+    )
+    parser.add_argument(
         "--quit-browser",
         action="store_true",
         help="跑完优雅退出浏览器（会重新登录一次，一般不需要）",
@@ -1060,7 +1065,17 @@ def main() -> int:
     else:
         logger.info("已按配置关闭防睡眠（behavior.prevent_sleep=false）")
 
-    bm = BrowserManager(bcfg["chrome_path"], bcfg["user_data_dir"], bcfg["debug_port"])
+    # 采集期间是否最小化浏览器窗口：无人值守时默认最小化（不抢焦点），
+    # 有人值守（可能要人工拖滑块）默认保持可见；--show-window 可强制可见。
+    minimize_on_connect = bool(unattended) and not args.show_window
+    bm = BrowserManager(
+        bcfg["chrome_path"],
+        bcfg["user_data_dir"],
+        bcfg["debug_port"],
+        minimize_on_connect=minimize_on_connect,
+    )
+    if minimize_on_connect:
+        logger.info("已开启采集期窗口最小化：浏览器在后台运行，不遮挡桌面、不抢焦点")
     store = Store(cfg["output"]["db"])
     # 旧版本升级：把产品表里已有的联系方式聚合进商家表，重跑时不重复采
     store.backfill_suppliers_from_products()
