@@ -542,7 +542,14 @@ function renderTasks() {
     let btns = '';
     if (t.status === 'running') btns += '<button class="small" data-act="stop" data-id="' + esc(t.id) + '">停止</button>';
     else if (t.status === 'queued') btns += '<button class="small" data-act="cancel" data-id="' + esc(t.id) + '">取消</button>';
-    else btns += '<button class="small" data-act="retry" data-id="' + esc(t.id) + '">重试</button>';
+    else {
+      // 已完成的叫「重采」= 强制从头爬（--force-list）；已停止的叫「开始」；
+      // 失败/被中断的仍叫「重试」。三者都走 /retry，靠 data-force 区分是否带 --force-list。
+      const isDone = t.status === 'done';
+      const label = isDone ? '重采' : (t.status === 'stopped' ? '开始' : '重试');
+      btns += '<button class="small" data-act="retry" data-force="' + (isDone ? '1' : '0') +
+        '" data-id="' + esc(t.id) + '">' + label + '</button>';
+    }
     // 删除：任何状态都能删（运行中的会先停止再删记录），所以放在最后
     btns += '<button class="small danger-ghost" data-act="delete" data-id="' + esc(t.id) + '" title="删除这条任务记录">删除</button>';
     return '<div class="row' + (t.id === state.logTaskId ? ' selected' : '') + '" data-id="' + esc(t.id) + '">' +
@@ -752,11 +759,33 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') { ev.preventDefault(); closeConfirm(false); }
 });
 
-const RETRY_HINT = {
-  done: '这个任务已经正常跑完。重试会重新排队再跑一遍，已采到的商家会自动跳过。',
-  failed: '这个任务没有正常跑完。重试会重新排队续采，已采数据不会丢。',
-  stopped: '这个任务被手动停止过。重试会重新排队续采，已采数据不会丢。',
-  interrupted: '这个任务被中断过（服务重启）。重试会重新排队续采，已采数据不会丢。',
+// 三种「再跑一次」的语义不同，确认弹窗的标题/按钮/说明都要跟着区分：
+//  - done（重采）：加 --force-list，强制从头爬商品，不受「已达上限跳过」影响
+//  - stopped（开始）/ failed / interrupted（重试）：普通续采，已达上限就跳过商品采集
+const RETRY_CONFIRM = {
+  done: {
+    title: '确认重采这个任务？', okText: '确认重采',
+    hint: '这个任务已经跑完。<b>重采会强制从头开始</b>（等同 --force-list）：'
+        + '即使库里商品数已达上限，也会照常重新爬取商品列表。'
+        + '已采到联系方式的商家仍会自动跳过，已采数据不会丢。',
+    toast: '已重新排队（重采：强制从头爬商品）',
+  },
+  stopped: {
+    title: '确认开始这个任务？', okText: '确认开始',
+    hint: '这个任务被停止过。开始后会重新排队续采：'
+        + '若库里商品数已达上限，会直接跳过商品采集、进入联系方式阶段；已采数据不会丢。',
+    toast: '已开始（续采）',
+  },
+  failed: {
+    title: '确认重试这个任务？', okText: '确认重试',
+    hint: '这个任务没有正常跑完。重试会重新排队续采，已采数据不会丢。',
+    toast: '已重新排队',
+  },
+  interrupted: {
+    title: '确认重试这个任务？', okText: '确认重试',
+    hint: '这个任务被中断过（服务重启）。重试会重新排队续采，已采数据不会丢。',
+    toast: '已重新排队',
+  },
 };
 
 $('taskList').onclick = async (ev) => {
@@ -791,7 +820,10 @@ $('taskList').onclick = async (ev) => {
         okText = '确认停止';
         danger = true;
       } else if (act === 'retry') {
-        body = esc(RETRY_HINT[task.status] || '重试会重新排队再跑一遍。');
+        const cfg = RETRY_CONFIRM[task.status] || RETRY_CONFIRM.failed;
+        title = cfg.title;
+        okText = cfg.okText;
+        body = cfg.hint;
       } else if (act === 'cancel') {
         title = '确认取消这个排队中的任务？';
         body = '任务会从队列里撤下来，<b>任务记录和日志都会保留</b>，之后随时可以重试。';
@@ -813,7 +845,12 @@ $('taskList').onclick = async (ev) => {
       if (act === 'stop' || act === 'cancel') {
         await api('/api/tasks/' + encodeURIComponent(id) + '/stop', { method: 'POST' });
       } else if (act === 'retry') {
-        await api('/api/tasks/' + encodeURIComponent(id) + '/retry', { method: 'POST' });
+        const force = btn.dataset.force === '1';
+        await api('/api/tasks/' + encodeURIComponent(id) + '/retry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force }),
+        });
       } else if (act === 'delete') {
         await api('/api/tasks/' + encodeURIComponent(id), { method: 'DELETE' });
         if (state.logTaskId === id) {
@@ -824,12 +861,13 @@ $('taskList').onclick = async (ev) => {
           $('logBox').textContent = '选择左侧任务查看日志';
         }
       }
-      const msg = {
-        stop: '已请求停止（已采数据不会丢）',
-        cancel: '已取消排队（记录保留，可重试）',
-        retry: '已重新排队',
-        delete: '已删除任务记录',
-      }[act] || '已处理';
+      const msg = act === 'retry'
+        ? (RETRY_CONFIRM[task.status] || RETRY_CONFIRM.failed).toast
+        : ({
+            stop: '已请求停止（已采数据不会丢）',
+            cancel: '已取消排队（记录保留，可重试）',
+            delete: '已删除任务记录',
+          }[act] || '已处理');
       toast(msg);
       await refreshTasks();
     } catch (e) {

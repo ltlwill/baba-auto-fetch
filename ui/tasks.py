@@ -139,6 +139,9 @@ class TaskManager:
             "pages": auto_pages(max_items),
             "contact": bool(contact),
             "unattended": bool(unattended),
+            # 重采（done 任务的「重采」按钮）会置 True → build_command 加 --force-list，
+            # 强制从头爬商品、不受「已达上限跳过列表」优化影响。默认 False = 普通续采。
+            "force_list": False,
             "status": QUEUED,
             "pid": None,
             "log_path": str(LOG_DIR / f"{task_id}.log"),
@@ -183,7 +186,13 @@ class TaskManager:
                     pass
         return self.get(task_id) or {}
 
-    def retry(self, task_id: str) -> dict:
+    def retry(self, task_id: str, force: bool = False) -> dict:
+        """把任务重新排队。
+
+        force=True（已完成任务的「重采」）：加 --force-list，强制从头爬商品，
+        即使库里已达上限也不跳过列表阶段；force=False（普通重试/开始）：续采语义，
+        已达上限会跳过商品采集、直接进入联系方式阶段。
+        """
         with self._lock:
             task = next((t for t in self._tasks if t["id"] == task_id), None)
             if not task:
@@ -197,7 +206,11 @@ class TaskManager:
             task["finished_at"] = None
             task["exit_code"] = None
             task["pid"] = None
-            task["note"] = "重新排队（续采：已采到的商家会自动跳过）"
+            task["force_list"] = bool(force)
+            task["note"] = (
+                "重新排队（重采：强制从头爬商品，加 --force-list）" if force
+                else "重新排队（续采：已达上限会跳过商品采集，已采商家自动跳过）"
+            )
             self._save()
         self._wake.set()
         return dict(task)
@@ -271,6 +284,8 @@ class TaskManager:
         ]
         cmd.append("--contact" if task["contact"] else "--no-contact")
         cmd.append("--unattended" if task["unattended"] else "--attended")
+        if task.get("force_list"):
+            cmd.append("--force-list")
         return cmd
 
     def _loop(self) -> None:

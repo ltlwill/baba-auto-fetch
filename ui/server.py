@@ -539,7 +539,9 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "stop":
                     self._send_json({"task": MANAGER.stop(task_id)})
                 else:
-                    self._send_json({"task": MANAGER.retry(task_id)})
+                    # force=true 来自「已完成」任务的「重采」按钮 → 加 --force-list 强制从头爬商品
+                    force = bool(body.get("force", False))
+                    self._send_json({"task": MANAGER.retry(task_id, force=force)})
                 return
             self._send_json({"error": "not found"}, 404)
         except KeyError as exc:

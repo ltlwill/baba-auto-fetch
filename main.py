@@ -64,6 +64,11 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="阿里国际站自动化采集")
     parser.add_argument("-k", "--keyword", help="搜索关键词")
     parser.add_argument("--max-items", type=int, help="列表最多采多少条（去重后），默认取配置 500")
+    parser.add_argument(
+        "--force-list",
+        action="store_true",
+        help="强制重采商品列表：即使库中该关键词产品已达上限也照常翻页采集（默认会跳过，直接采联系方式）",
+    )
     parser.add_argument("-p", "--pages", type=int, help="最多翻多少页（安全上限）")
     parser.add_argument("--no-detail", action="store_true", help="不采集详情页")
     parser.add_argument("--detail-limit", type=int, help="详情页最多采几条")
@@ -1095,91 +1100,109 @@ def main() -> int:
             return 0
 
         # ---- 阶段一：搜索 + 列表采集 ----
-        # 搜索只走首页搜索框（逐字输入 + 回车），不做 URL 直跳
-        if not do_search(page, keyword, bh["delay_min"], bh["delay_max"]):
-            logger.error("搜索未完成，终止（不做 URL 直跳，避免触发风控）")
-            return 2
-        human_delay(bh["delay_min"], bh["delay_max"])
-        try:
-            page.wait_for_load_state("domcontentloaded", timeout=60000)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug(f"等待搜索页加载超时: {str(exc)[:80]}")
+        # 断点优化（2026-12-19 用户要求）：停止后重试原本每次都从搜索第 1 页重采，
+        # collect_list 的计数只认本次进程内存里的记录，不知道库里已经攒了多少，
+        # 于是产品数越滚越多、远超上限，还重复爬页浪费大量时间。
+        # 现在：库里该产品已达本次上限 → 跳过搜索+翻页，直接用库中数据进联系方式阶段。
+        # 需要强制重爬商品时加 --force-list。
+        # 探活回调（缺口 3）：每页 / 每个商家开始前先确认浏览器还在，不等它报错。
+        # 阶段二采联系方式也要用它，所以定义在 skip_list 判断之外。
+        probe = make_browser_probe(bm) if enable_probe else None
+        if probe is None:
+            logger.info("已按配置关闭主动探活（behavior.browser_probe=false）")
 
-        # 结果页也要确认登录态：搜索页有时会掉登录，掉了就自动登录再搜一次
-        if not check_login(page):
-            logger.warning("搜索结果页显示未登录 —— 自动登录后重新搜索")
-            context, page = login_with_browser_retry(
+        list_state: dict[str, str] = {"excel": ""}
+        records: list[dict] = []
+        db_count = store.count_records(keyword)
+        skip_list = (not args.force_list) and db_count >= max_items
+        if skip_list:
+            records = store.all_records(keyword)
+            logger.success(
+                f"库中「{keyword}」已有 {db_count} 条产品（≥ 本次上限 {max_items}）："
+                f"跳过商品采集，直接用库中 {len(records)} 条已有产品进入联系方式阶段"
+                "（如需强制重爬商品请加 --force-list）"
+            )
+
+        if not skip_list:
+            # 搜索只走首页搜索框（逐字输入 + 回车），不做 URL 直跳
+            if not do_search(page, keyword, bh["delay_min"], bh["delay_max"]):
+                logger.error("搜索未完成，终止（不做 URL 直跳，避免触发风控）")
+                return 2
+            human_delay(bh["delay_min"], bh["delay_max"])
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=60000)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"等待搜索页加载超时: {str(exc)[:80]}")
+
+            # 结果页也要确认登录态：搜索页有时会掉登录，掉了就自动登录再搜一次
+            if not check_login(page):
+                logger.warning("搜索结果页显示未登录 —— 自动登录后重新搜索")
+                context, page = login_with_browser_retry(
+                    bm,
+                    context,
+                    page,
+                    login_wait,
+                    log_dir=log_dir,
+                    unattended=unattended,
+                    captcha_wait=captcha_wait,
+                    captcha_retry=captcha_retry,
+                    login_captcha_retry=login_captcha_retry,
+                    browser_retries=login_browser_retries,
+                    retry_wait=login_retry_wait,
+                )
+                if page is None:
+                    logger.error("未登录，终止采集")
+                    return 1
+                sniffer.attach(page)
+                if not do_search(page, keyword, bh["delay_min"], bh["delay_max"]):
+                    logger.error("重新搜索未完成，终止")
+                    return 2
+                human_delay(bh["delay_min"], bh["delay_max"])
+
+            # 每翻完一页就落库 + 同步 Excel（2026-12-05 用户要求：不能等全部弄完才入库）
+            def persist_page(new_recs: list[dict], page_num: int) -> None:
+                """列表阶段的增量落库回调：产品 + 商家一起写，再同步一次 Excel。"""
+                store.upsert_many(new_recs)
+                sups, _ = aggregate_suppliers(new_recs)
+                store.upsert_suppliers(sups, preserve_contact=True)
+                path = sync_excel(store, cfg["output"]["dir"], keyword, list_state["excel"])
+                list_state["excel"] = path
+                logger.info(f"第 {page_num} 页已落库并同步 Excel（累计库内 {len(new_recs)} 条新增）: {path}")
+
+            # 列表阶段自愈回调（缺口 1）：重启 → 重新登录 → 重新搜索 → 快进回当前页
+            list_reviver = make_list_reviver(
                 bm,
-                context,
-                page,
-                login_wait,
+                keyword=keyword,
+                bh=bh,
                 log_dir=log_dir,
+                login_wait=login_wait,
                 unattended=unattended,
                 captcha_wait=captcha_wait,
                 captcha_retry=captcha_retry,
                 login_captcha_retry=login_captcha_retry,
                 browser_retries=login_browser_retries,
                 retry_wait=login_retry_wait,
+                wait=contact_revive_wait,
             )
-            if page is None:
-                logger.error("未登录，终止采集")
-                return 1
-            sniffer.attach(page)
-            if not do_search(page, keyword, bh["delay_min"], bh["delay_max"]):
-                logger.error("重新搜索未完成，终止")
-                return 2
-            human_delay(bh["delay_min"], bh["delay_max"])
 
-        # 每翻完一页就落库 + 同步 Excel（2026-12-05 用户要求：不能等全部弄完才入库）
-        list_state: dict[str, str] = {"excel": ""}
+            records, context, page, sniffer = collect_list(
+                page,
+                sniffer,
+                keyword,
+                bh,
+                max_items,
+                max_pages,
+                cfg["logging"]["dir"],
+                unattended,
+                on_page=persist_page,
+                context=context,
+                probe=probe,
+                revive=list_reviver,
+                max_revives=list_browser_revives,
+            )
 
-        def persist_page(new_recs: list[dict], page_num: int) -> None:
-            """列表阶段的增量落库回调：产品 + 商家一起写，再同步一次 Excel。"""
-            store.upsert_many(new_recs)
-            sups, _ = aggregate_suppliers(new_recs)
-            store.upsert_suppliers(sups, preserve_contact=True)
-            path = sync_excel(store, cfg["output"]["dir"], keyword, list_state["excel"])
-            list_state["excel"] = path
-            logger.info(f"第 {page_num} 页已落库并同步 Excel（累计库内 {len(new_recs)} 条新增）: {path}")
-
-        # 探活回调（缺口 3）：每页 / 每个商家开始前先确认浏览器还在，不等它报错
-        probe = make_browser_probe(bm) if enable_probe else None
-        if probe is None:
-            logger.info("已按配置关闭主动探活（behavior.browser_probe=false）")
-        # 列表阶段自愈回调（缺口 1）：重启 → 重新登录 → 重新搜索 → 快进回当前页
-        list_reviver = make_list_reviver(
-            bm,
-            keyword=keyword,
-            bh=bh,
-            log_dir=log_dir,
-            login_wait=login_wait,
-            unattended=unattended,
-            captcha_wait=captcha_wait,
-            captcha_retry=captcha_retry,
-            login_captcha_retry=login_captcha_retry,
-            browser_retries=login_browser_retries,
-            retry_wait=login_retry_wait,
-            wait=contact_revive_wait,
-        )
-
-        records, context, page, sniffer = collect_list(
-            page,
-            sniffer,
-            keyword,
-            bh,
-            max_items,
-            max_pages,
-            cfg["logging"]["dir"],
-            unattended,
-            on_page=persist_page,
-            context=context,
-            probe=probe,
-            revive=list_reviver,
-            max_revives=list_browser_revives,
-        )
-
-        if args.sniff:
-            sniffer.summary()
+            if args.sniff:
+                sniffer.summary()
 
         if not records:
             # 本次一页都没采到，但库里可能有上次中断前落下的数据 —— 优先用库里的继续

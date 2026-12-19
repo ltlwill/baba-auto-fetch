@@ -166,6 +166,20 @@ class Store:
         logger.info(f"已写入数据库 products: {len(rows)} 条")
         return len(rows)
 
+    def count_records(self, keyword: str | None = None) -> int:
+        """库里该关键词的产品数（断点判断用：是否已达本次采集上限）。
+
+        不传 keyword 则返回全库产品数。只走一次 COUNT(*)，不把记录读进内存。
+        """
+        with sqlite3.connect(self.db_path) as conn:
+            if keyword:
+                cur = conn.execute(
+                    "SELECT COUNT(*) FROM products WHERE keyword = ?", (keyword,)
+                )
+            else:
+                cur = conn.execute("SELECT COUNT(*) FROM products")
+            return int(cur.fetchone()[0])
+
     def exists(self, product_id: str) -> bool:
         with sqlite3.connect(self.db_path) as conn:
             cur = conn.execute("SELECT 1 FROM products WHERE product_id = ?", (product_id,))
